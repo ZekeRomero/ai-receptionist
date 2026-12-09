@@ -1,0 +1,35 @@
+# Everything the receptionist knows about the business lives in this file.
+name: Front Range Auto Repair
+phone: "(303) 555-0142"
+address: 1200 Example St, Denver, CO
+timezone: America/Denver
+slot_minutes: 60
+
+hours:            # 24-hour times; leave a day out if you're closed
+  mon: ["08:00", "17:00"]
+  tue: ["08:00", "17:00"]
+  wed: ["08:00", "17:00"]
+  thu: ["08:00", "17:00"]
+  fri: ["08:00", "16:00"]
+
+services:
+  - name: Oil change
+    price: "$69"
+  - name: Brake inspection
+    price: Free
+  - name: Diagnostic
+    price: "$120, applied to the repair"
+
+faq:
+  - q: Do you offer a shuttle?
+    a: Yes, free within 5 miles of the shop.
+  - q: Do you work on diesel trucks?
+    a: Yes, light-duty diesel only.
+
+# The receptionist hands the call to a person when any of these come up.
+escalate_when:
+  - The caller is upset or asks for a manager
+  - Anything about a bill, refund or warranty dispute
+  - A safety emergency, such as brakes failing right now
+
+tone: Friendly and brief. Sound like a person who works at the shop.
