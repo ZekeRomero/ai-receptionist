@@ -35,6 +35,7 @@ def test_system_prompt_carries_the_business_facts_and_date(config, clock):
     assert "Tuesday, December 08, 2026" in system
     assert "Oil change: $69" in system
     assert "asks for a manager" in system
+    assert "Never: Quote a price for a repair that has not been diagnosed" in system
 
 
 def test_tool_results_are_fed_back_to_the_model(config, clock):

@@ -32,6 +32,7 @@ class BusinessConfig:
     services: tuple[Service, ...] = ()
     faq: tuple[tuple[str, str], ...] = ()
     escalate_when: tuple[str, ...] = ()
+    never_do: tuple[str, ...] = ()
     tone: str = "Friendly and brief."
 
     def hours_for(self, weekday: int) -> tuple[time, time] | None:
@@ -98,6 +99,7 @@ def parse_config(raw: dict[str, Any]) -> BusinessConfig:
         services=tuple(services),
         faq=tuple(faq),
         escalate_when=tuple(str(x) for x in raw.get("escalate_when") or []),
+        never_do=tuple(str(x) for x in raw.get("never_do") or []),
         tone=str(raw.get("tone", "Friendly and brief.")),
     )
 
