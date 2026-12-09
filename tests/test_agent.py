@@ -65,10 +65,14 @@ def test_transfer_ends_the_ai_conversation(config, clock):
     backend = Scripted(call("transfer_to_human", reason="upset caller"),
                        ModelTurn("Connecting you now."))
     agent = Receptionist(config, backend, clock=clock)
-    assert agent.respond("Get me a manager").handed_off is True
+    first = agent.respond("Get me a manager")
+    assert first.handed_off is True and config.phone in first.text
     follow_up = agent.respond("hello?")
     assert follow_up.handed_off is True and config.phone in follow_up.text
-    assert len(backend.calls) == 2  # the model is not called again after hand-off
+    # The transfer ends the turn: the model is not asked for a closing line, and it is
+    # not called again afterwards. (This used to expect 2 calls, which let the model
+    # keep acting after the hand-off.)
+    assert len(backend.calls) == 1
 
 
 def test_runaway_tool_loop_fails_safe_to_a_human(config, clock):
