@@ -108,3 +108,10 @@ def test_rules_escalates_and_admits_what_it_does_not_know(config, clock):
     assert "not sure" in agent.respond("Do you sell tires for a 1962 tractor?").text
     reply = agent.respond("This is ridiculous, I want a refund")
     assert reply.handed_off is True and agent.toolbox.transfers
+
+
+def test_rules_does_not_answer_a_different_question_from_the_faq(config, clock):
+    agent = rules(config, clock)
+    assert "not sure" in agent.respond("Do you work on motorcycles?").text
+    assert "not sure" in agent.respond("Do you offer financing?").text
+    assert "diesel" in rules(config, clock).respond("Do you work on diesel trucks?").text

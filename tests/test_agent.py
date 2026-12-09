@@ -84,3 +84,24 @@ def test_unknown_tool_does_not_crash_the_loop(config, clock):
     reply = Receptionist(config, backend, clock=clock).respond("send money")
     assert "unknown tool" in reply.tool_events[0].result["error"]
     assert reply.text == "I can't do that."
+
+
+def test_model_failure_hands_off_instead_of_crashing(config, clock):
+    class Down:
+        def complete(self, system, messages, tools):
+            raise TimeoutError("api timeout")
+
+    agent = Receptionist(config, Down(), clock=clock)
+    reply = agent.respond("hello")
+    assert reply.handed_off is True and "team member" in reply.text
+    assert agent.toolbox.transfers == ["model error: TimeoutError"]
+
+
+def test_transcript_records_the_whole_exchange(config, clock):
+    backend = Scripted(call("check_availability", date="2026-12-10"),
+                       ModelTurn("10 is open."))
+    agent = Receptionist(config, backend, clock=clock)
+    agent.respond("Anything Thursday?")
+    speakers = [line["speaker"] for line in agent.transcript()]
+    assert speakers == ["caller", "tool_call", "tool_result", "agent"]
+    assert agent.transcript()[1]["tool"] == "check_availability"

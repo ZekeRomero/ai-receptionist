@@ -120,6 +120,15 @@ def _latest(texts: list[str], finder: Callable[[str], Any]) -> Any:
     return None
 
 
+_FILLER = {"have", "does", "with", "your", "that", "this", "what", "when", "where", "work",
+           "offer", "there", "they", "will", "from", "about", "would", "could", "need"}
+
+
+def _content_words(text: str) -> set[str]:
+    """Words that carry the topic of a question, so 'do you work on X' matches on X."""
+    return {w for w in re.findall(r"[a-z]{4,}", text)} - _FILLER
+
+
 def _pretty(hhmm: str) -> str:
     return datetime.strptime(hhmm, "%H:%M").strftime("%I:%M %p").lstrip("0")
 
@@ -169,7 +178,7 @@ class RuleBackend:
         if re.search(r"\b(address|where|located|location|directions)\b", lowered):
             return ModelTurn(f"We're at {self.config.address}." if self.config.address
                              else "I don't have our address on hand. Can I take a message?")
-        if re.search(r"\b(price|cost|how much|services?|offer)\b", lowered):
+        if re.search(r"\b(price|cost|how much|services?)\b|what do you (do|offer)", lowered):
             for service in self.config.services:
                 if service.name.lower() in lowered:
                     return ModelTurn(f"{service.name}: {service.price or 'please call for pricing'}.")
@@ -177,9 +186,10 @@ class RuleBackend:
                                 for s in self.config.services)
             return ModelTurn(f"Here's what we offer: {listing}." if listing
                              else "I don't have a price list. Can I take a message?")
+        asked = _content_words(lowered)
         for question, answer in self.config.faq:
-            words = {w for w in re.findall(r"[a-z]{4,}", question.lower())}
-            if len(words & set(re.findall(r"[a-z]{4,}", lowered))) >= 1 and words:
+            topic = _content_words(question.lower())
+            if topic and len(topic & asked) / len(topic) >= 0.5:
                 return ModelTurn(answer)
         return ModelTurn("I'm not sure about that one. I can share our hours and services, "
                          "book an appointment, or take a message for the team.")

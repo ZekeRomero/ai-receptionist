@@ -53,7 +53,10 @@ class Receptionist:
         events: list[ToolEvent] = []
 
         for _ in range(self.max_steps):
-            turn = self.backend.complete(system, self.history, TOOLS)
+            try:
+                turn = self.backend.complete(system, self.history, TOOLS)
+            except Exception as exc:  # model or network failure: a caller is still waiting
+                return self._fail_safe(f"model error: {type(exc).__name__}", events)
             blocks: list[dict[str, Any]] = []
             if turn.text:
                 blocks.append({"type": "text", "text": turn.text})
@@ -76,11 +79,34 @@ class Receptionist:
                                 "content": json.dumps(result)})
             self.history.append({"role": "user", "content": results})
 
-        # The model kept calling tools without answering. Fail safe: hand off.
-        self.toolbox.run("transfer_to_human", {"reason": "agent exceeded its step limit"})
+        # The model kept calling tools without answering.
+        return self._fail_safe("agent exceeded its step limit", events)
+
+    def _fail_safe(self, reason: str, events: list[ToolEvent]) -> Reply:
+        """When the agent can't finish a turn, hand the caller to a person."""
+        self.toolbox.run("transfer_to_human", {"reason": reason})
         self.handed_off = True
         return Reply("Let me get a team member to help you with this. One moment.",
                      tuple(events), handed_off=True)
+
+    def transcript(self) -> list[dict[str, Any]]:
+        """The conversation as plain records, for review or logging."""
+        lines: list[dict[str, Any]] = []
+        for message in self.history:
+            content = message["content"]
+            if isinstance(content, str):
+                lines.append({"speaker": "caller", "text": content})
+                continue
+            for block in content:
+                if block["type"] == "text" and block["text"]:
+                    lines.append({"speaker": "agent", "text": _clean(block["text"])})
+                elif block["type"] == "tool_use":
+                    lines.append({"speaker": "tool_call", "tool": block["name"],
+                                  "args": block["input"]})
+                elif block["type"] == "tool_result":
+                    lines.append({"speaker": "tool_result",
+                                  "result": json.loads(block["content"])})
+        return lines
 
 
 def _clean(text: str) -> str:

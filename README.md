@@ -38,6 +38,8 @@ matters to the business:
   handed to a human instead of running forever.
 - **After a hand-off, the AI stops.** Once a caller has been transferred, the
   model isn't called again.
+- **An outage doesn't strand the caller.** If the model call fails, the caller
+  is handed to a person instead of getting an error.
 
 ## How it fits together
 
@@ -126,6 +128,9 @@ for event in reply.tool_events:
 Any object with a `complete(system, messages, tools)` method works as a
 backend, which is how the tests swap in a scripted model.
 
+`agent.transcript()` returns the whole exchange, tool calls included, as plain
+records you can log or review.
+
 ## Tests
 
 ```bash
@@ -133,12 +138,13 @@ pip install -e '.[dev]'
 pytest
 ```
 
-42 tests cover config validation, the booking rules, each tool, the agent loop,
+45 tests cover config validation, the booking rules, each tool, the agent loop,
 and both backends. A few worth reading:
 
 - `test_model_cannot_book_outside_hours_even_if_it_tries`
 - `test_runaway_tool_loop_fails_safe_to_a_human`
 - `test_transfer_ends_the_ai_conversation`
+- `test_model_failure_hands_off_instead_of_crashing`
 
 The Claude backend is tested against a stand-in for the Anthropic client, so
 the tests check the request and response handling without calling the API.
