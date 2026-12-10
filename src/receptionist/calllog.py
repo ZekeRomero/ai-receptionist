@@ -6,8 +6,9 @@
 
 Each line has when the call started and ended, how many times the caller spoke,
 every tool call and whether it worked, how many bookings and messages came out
-of it, and whether and why it was handed off. Callers' names, numbers and words
-are left out unless `include_transcript=True`.
+of it, whether and why it was handed off, the model's token usage, and any
+replies the fact guard blocked (the amount or time, never the sentence).
+Callers' names, numbers and words are left out unless `include_transcript=True`.
 """
 from __future__ import annotations
 
@@ -55,6 +56,8 @@ def call_record(agent: Receptionist, include_transcript: bool = False) -> dict[s
         "handed_off": agent.handed_off,
         "handoff_kind": agent.handoff_kind,
         "handoff_reason": box.transfers[-1] if agent.handed_off and box.transfers else None,
+        "usage": dict(agent.usage),
+        "fact_guard": [dict(event) for event in agent.fact_guard_events],
     }
     if include_transcript:
         record["transcript"] = transcript
@@ -135,4 +138,25 @@ def summarize(records: list[dict[str, Any]]) -> str:
     if reasons:
         lines.append("Hand-off reasons:")
         lines += [f"  {count} x {reason}" for reason, count in reasons.most_common()]
+    lines += _usage_lines(records) + _guard_lines(records)
     return "\n".join(lines)
+
+
+def _usage_lines(records: list[dict[str, Any]]) -> list[str]:
+    """Token totals, only when some record has them (older logs and offline runs do not)."""
+    usages = [r["usage"] for r in records if isinstance(r.get("usage"), dict)]
+    tokens_in = sum(_count(u, "input_tokens") for u in usages)
+    tokens_out = sum(_count(u, "output_tokens") for u in usages)
+    if not tokens_in and not tokens_out:
+        return []
+    calls = sum(_count(u, "model_calls") for u in usages)
+    return [f"Tokens: {tokens_in} in, {tokens_out} out over {calls} model "
+            f"call{'' if calls == 1 else 's'}"]
+
+
+def _guard_lines(records: list[dict[str, Any]]) -> list[str]:
+    events = [e for r in records for e in r.get("fact_guard") or [] if isinstance(e, dict)]
+    if not events:
+        return []
+    fallbacks = sum(1 for e in events if e.get("action") == "fallback")
+    return [f"Fact-guard blocks: {len(events)} ({fallbacks} fell back to taking a message)"]

@@ -14,7 +14,7 @@ import yaml
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 KEYS = ("name", "phone", "address", "timezone", "slot_minutes", "hours", "services", "faq",
         "escalate_when", "never_do", "tone", "booking_enabled", "max_days_ahead",
-        "max_bookings_per_conversation")
+        "max_bookings_per_conversation", "fact_guard")
 DEFAULT_TONE = "Friendly and brief."
 _CLOSED = {"closed", "close", "off", "none", ""}
 _HHMM = re.compile(r"^(\d{1,2}):(\d{2})$")
@@ -48,6 +48,7 @@ class BusinessConfig:
     booking_enabled: bool = True
     max_days_ahead: int = 60
     max_bookings_per_conversation: int = 2
+    fact_guard: bool = True
 
     def hours_for(self, weekday: int) -> tuple[time, time] | None:
         """Opening and closing time for a weekday (0 = Monday), or None if closed."""
@@ -142,6 +143,14 @@ def _whole_number(raw: dict[str, Any], key: str, default: int, low: int, high: i
     return value
 
 
+def _switch(raw: dict[str, Any], key: str, default: bool = True) -> bool:
+    """A true/false field. 'yes' or 1 is refused so a typo cannot silently mean on."""
+    value = raw.get(key, default)
+    if not isinstance(value, bool):
+        raise ConfigError(f"{key} must be true or false, got {value!r}")
+    return value
+
+
 def _parse_time(value: Any, where: str) -> time:
     if isinstance(value, bool) or not isinstance(value, str):
         if isinstance(value, int):
@@ -224,9 +233,8 @@ def parse_config(raw: dict[str, Any]) -> BusinessConfig:
     zone = _line(raw.get("timezone"), "timezone", "UTC")
     _zone(zone)
 
-    booking_enabled = raw.get("booking_enabled", True)
-    if not isinstance(booking_enabled, bool):
-        raise ConfigError(f"booking_enabled must be true or false, got {booking_enabled!r}")
+    booking_enabled = _switch(raw, "booking_enabled")
+    fact_guard = _switch(raw, "fact_guard")
 
     return BusinessConfig(
         name=name,
@@ -244,6 +252,7 @@ def parse_config(raw: dict[str, Any]) -> BusinessConfig:
         max_days_ahead=_whole_number(raw, "max_days_ahead", 60, 1, 730),
         max_bookings_per_conversation=_whole_number(raw, "max_bookings_per_conversation",
                                                     2, 1, 50),
+        fact_guard=fact_guard,
     )
 
 

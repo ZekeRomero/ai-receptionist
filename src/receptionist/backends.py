@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Protocol
@@ -35,8 +36,12 @@ class ToolCall:
 
 @dataclass(frozen=True)
 class ModelTurn:
+    """One model response. `stop_reason` and `usage` are empty for backends that lack them."""
+
     text: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
+    stop_reason: str = ""
+    usage: dict[str, int] | None = None
 
 
 class Backend(Protocol):
@@ -48,10 +53,78 @@ class BackendUnavailable(RuntimeError):
     """The backend cannot be started as configured (missing package, missing key)."""
 
 
-class ClaudeBackend:
-    """Calls Claude through the Anthropic SDK (pip install 'ai-receptionist[claude]')."""
+class ModelTurnError(RuntimeError):
+    """The model answered, but the answer must not be used (truncated, refused, unknown)."""
 
-    def __init__(self, model: str | None = None, client: Any = None, max_tokens: int = 1024):
+
+# Stop reasons whose content is complete and safe to act on.
+_COMPLETE = {"end_turn", "stop_sequence", "tool_use"}
+# Statuses worth another attempt: timeout, conflict, rate limit, server errors, overloaded.
+_RETRY_STATUSES = {408, 409, 429, 500, 502, 503, 504, 529}
+# The SDK's network-level failures, matched by name so the SDK need not be importable.
+_RETRY_NAMES = {"APIConnectionError", "APITimeoutError", "ConnectionError", "TimeoutError"}
+_USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens",
+                 "cache_read_input_tokens")
+
+
+def trim_history(messages: list[dict[str, Any]], max_messages: int) -> list[dict[str, Any]]:
+    """The most recent part of the history that fits in `max_messages`.
+
+    The cut is only ever made just before a caller's own words (a user message
+    whose content is a string). Any other cut could leave a tool_result whose
+    tool_use was dropped, which the API rejects. The current turn is always kept
+    whole, even if it alone is longer than the cap.
+    """
+    if len(messages) <= max_messages:
+        return messages
+    starts = [i for i, m in enumerate(messages)
+              if m["role"] == "user" and isinstance(m["content"], str)]
+    if not starts:
+        return messages
+    fitting = [i for i in starts if len(messages) - i <= max_messages]
+    return messages[fitting[0] if fitting else starts[-1]:]
+
+
+def _usage(response: Any) -> dict[str, int] | None:
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return None
+    counts = {name: getattr(usage, name, None) for name in _USAGE_FIELDS}
+    return {name: value for name, value in counts.items()
+            if isinstance(value, int) and not isinstance(value, bool)}
+
+
+def _header(exc: BaseException, name: str) -> str | None:
+    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
+    try:
+        return headers.get(name)
+    except AttributeError:
+        return None
+
+
+def _is_transient(exc: BaseException) -> bool:
+    """Worth retrying: the documented retryable statuses and connection failures."""
+    if (_header(exc, "x-should-retry") or "").lower() == "false":
+        return False
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int):
+        return status in _RETRY_STATUSES
+    return any(cls.__name__ in _RETRY_NAMES for cls in type(exc).__mro__)
+
+
+class ClaudeBackend:
+    """Calls Claude through the Anthropic SDK (pip install 'ai-receptionist[claude]').
+
+    A caller is waiting on the line, so every request has a timeout and a small,
+    bounded number of retries; anything still failing raises, and the agent
+    hands the caller to a person. When this class builds the SDK client it turns
+    the SDK's own retries off, so the retry policy here is the only one.
+    """
+
+    def __init__(self, model: str | None = None, client: Any = None, max_tokens: int = 1024,
+                 *, timeout: float = 30.0, max_retries: int = 2, backoff: float = 0.5,
+                 max_backoff: float = 8.0, max_history_messages: int = 40,
+                 sleep: Callable[[float], None] = time.sleep):
         if client is None:
             try:
                 import anthropic  # imported lazily so the package works without it
@@ -59,22 +132,63 @@ class ClaudeBackend:
                 raise BackendUnavailable(
                     "the claude backend needs the 'anthropic' package; run: "
                     "pip install 'ai-receptionist[claude]'") from None
-            client = anthropic.Anthropic()
+            client = anthropic.Anthropic(max_retries=0, timeout=timeout)
         self.client = client
         self.model = model or os.environ.get("RECEPTIONIST_MODEL", DEFAULT_MODEL)
         self.max_tokens = max_tokens
+        self.timeout = timeout
+        self.max_retries = max_retries
+        self.backoff = backoff
+        self.max_backoff = max_backoff
+        self.max_history_messages = max_history_messages
+        self._sleep = sleep
 
     def complete(self, system, messages, tools) -> ModelTurn:
-        response = self.client.messages.create(
+        response = self._create(
             model=self.model, max_tokens=self.max_tokens, system=system,
-            messages=messages, tools=tools,
+            messages=trim_history(messages, self.max_history_messages), tools=tools,
+            timeout=self.timeout,
         )
+        return self._turn(response)
+
+    def _create(self, **request: Any) -> Any:
+        for attempt in range(self.max_retries + 1):
+            try:
+                return self.client.messages.create(**request)
+            except Exception as exc:
+                if attempt == self.max_retries or not _is_transient(exc):
+                    raise
+                self._sleep(self._delay(exc, attempt))
+        raise AssertionError("unreachable")  # the loop always returns or raises
+
+    def _delay(self, exc: BaseException, attempt: int) -> float:
+        """Exponential backoff, or the server's retry-after; never above max_backoff."""
+        delay = self.backoff * 2 ** attempt
+        try:
+            delay = float(_header(exc, "retry-after") or delay)
+        except ValueError:
+            pass
+        return min(max(delay, 0.0), self.max_backoff)
+
+    @staticmethod
+    def _turn(response: Any) -> ModelTurn:
+        """Turn an API response into a ModelTurn, refusing any that is not complete.
+
+        A missing stop_reason (older stand-in clients) is accepted as complete.
+        """
+        stop = getattr(response, "stop_reason", None) or ""
+        if stop and stop not in _COMPLETE:
+            # max_tokens may have cut a tool call's arguments short; refusal and
+            # anything unknown leave nothing a caller should hear. Fail safe.
+            raise ModelTurnError(f"unusable model turn (stop_reason={stop})")
         text = "".join(b.text for b in response.content if b.type == "text")
         calls = tuple(
             ToolCall(b.id, b.name, dict(b.input))
             for b in response.content if b.type == "tool_use"
         )
-        return ModelTurn(text.strip(), calls)
+        if stop == "tool_use" and not calls:
+            raise ModelTurnError("stop_reason=tool_use but no tool call in the response")
+        return ModelTurn(text.strip(), calls, stop, _usage(response))
 
 
 # --------------------------------------------------------------------------

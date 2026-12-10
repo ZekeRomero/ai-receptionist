@@ -63,20 +63,29 @@ enforce:
   It does not hold across machines or on network file systems, where advisory
   file locks are unreliable, and nothing stops a person editing the file by
   hand. See the notes at the top of `calendar.py`.
-- **Facts come from the config, but that part is an instruction, not a lock.**
+- **Prices and times in a reply are checked; other facts are an instruction.**
   Hours, prices and policies are put in the prompt, and the prompt tells the
-  model to say "I don't know" and take a message otherwise. Nothing in the code
-  checks the model's sentences, so a model can still state something wrong.
-  That is what the scenario tests in
-  [agent-evals](https://github.com/ZekeRomero/agent-evals) are for. The same
-  goes for `never_do` and `escalate_when`: they are prompt text.
+  model to say "I don't know" and take a message otherwise. On top of that, the
+  fact guard (below) checks every money amount and clock time in a reply
+  against the config and this call's tool results before the caller hears it.
+  Everything else the model says (policies, services, promises) is still only
+  prompt text, and so are `never_do` and `escalate_when`. That is what the
+  scenario tests in [agent-evals](https://github.com/ZekeRomero/agent-evals)
+  are for.
 - **Tool calls can't crash the conversation.** Arguments are checked against
   each tool's schema before the tool runs, and `Toolbox.run` returns
   `{"error": ...}` for anything wrong or unexpected instead of raising. The
   model is told why and can offer something else.
 - **Failures go to a person.** If the model call raises, returns an empty turn,
   or keeps calling tools without answering, the caller is handed to a human
-  with a fixed line instead of an error.
+  with a fixed line instead of an error. A response cut off at `max_tokens`, a
+  refusal, or any `stop_reason` the code does not know is treated the same way:
+  its text is not spoken and its tool calls are not run.
+- **A slow or busy API doesn't hang the call.** Each request has a timeout (30 s
+  by default) and at most two retries with exponential backoff, only for the
+  errors the API documents as retryable (429, 500-series, 529, connection
+  failures), honouring `retry-after` up to a cap. The SDK's own retries are
+  switched off so the two policies do not multiply.
 - **After a hand-off, the AI stops.** Once `transfer_to_human` succeeds, any
   other tool call the model made in the same turn is not run, the turn ends
   with a fixed hand-off line, and the model is not called again for that
@@ -92,28 +101,47 @@ enforce:
 
 ## How it fits together
 
+```mermaid
+flowchart TD
+    caller([caller text]) --> agent["Receptionist (agent.py)<br/>builds the prompt, runs the loop"]
+    agent -->|system, history, tools| backend["Backend (backends.py)<br/>ClaudeBackend: timeout, retries,<br/>stop_reason check, history cap<br/>or RuleBackend (offline)"]
+    backend -->|text and/or tool calls| agent
+    agent -->|tool call| toolbox["Toolbox (tools.py)<br/>argument checks, never raises"]
+    toolbox --> book["AppointmentBook (calendar.py)<br/>hours, slots, no double-booking"]
+    toolbox -->|result or error| agent
+    agent -->|final text| guard{"fact guard (factguard.py)<br/>every $ amount and time backed?"}
+    guard -->|yes| reply([reply to caller])
+    guard -->|no, first time| agent
+    guard -->|no, again| fallback(["fixed 'let me take a message' reply"])
+    agent --> log[("CallLog (calllog.py)<br/>one JSON line per call")]
 ```
-caller text
-    │
-    ▼
-Receptionist (agent.py) ── builds the prompt from the config, runs the loop
-    │
-    ├─▶ Backend (backends.py) ── the model: Claude, or an offline rule matcher
-    │        returns text and/or tool calls
-    │
-    └─▶ Toolbox (tools.py) ── checks and runs each tool call, returns a result or an error
-             │
-             └─▶ AppointmentBook (calendar.py) ── the rules: hours, slots, no double-booking
-```
+
+### What is enforced in code, and what is only asked of the model
+
+| Rule | Where it lives | Can the model break it? |
+| --- | --- | --- |
+| Bookings only in open hours, on slot boundaries, not in the past, not too far ahead | `calendar.py` | No |
+| One appointment per slot (threads and processes on one machine) | `calendar.py` lock | No |
+| At most `max_bookings_per_conversation` bookings | `tools.py` | No |
+| Tool arguments match the schema | `tools.py` | No, a bad call gets an error back |
+| No booking tools when `booking_enabled: false` | `tools.py` | No |
+| Nothing runs after a hand-off; hand-off line is fixed text | `agent.py` | No |
+| Model failures, empty turns, `max_tokens`, refusals, unknown stop reasons go to a person | `agent.py`, `backends.py` | No |
+| Every `$` amount / "N dollars" and clock time in a reply is backed by the config, a tool result or (times only) the caller | `factguard.py` | Not in the forms it recognises; see its limits below |
+| Other facts (policies, services offered, what is included) are true | prompt | Yes |
+| `never_do` limits | prompt | Yes |
+| `escalate_when` hand-off rules | prompt | Yes |
+| Caller text can't change the rules | prompt | Yes |
 
 | File | Job |
 | --- | --- |
 | `config.py` | Loads and validates the business YAML; business-local time |
 | `prompts.py` | Turns the config into the system prompt |
-| `backends.py` | `ClaudeBackend` (Anthropic API) and `RuleBackend` (offline) |
+| `backends.py` | `ClaudeBackend` (Anthropic API, with timeout, retries, stop-reason checks and a history cap) and `RuleBackend` (offline) |
 | `tools.py` | The four tools, argument checking, and the code that runs them |
 | `calendar.py` | Availability and booking rules; the locked JSON store |
-| `agent.py` | The conversation and tool loop |
+| `agent.py` | The conversation and tool loop, token usage, applying the fact guard |
+| `factguard.py` | Finds money amounts and clock times in a reply and checks each one has a source |
 | `calllog.py` | One JSON line per call, and the summary report |
 | `cli.py` | Terminal chat and `receptionist report` |
 
@@ -148,7 +176,13 @@ export ANTHROPIC_API_KEY=...
 receptionist examples/business.yaml --backend claude --show-tools
 ```
 
-Set `RECEPTIONIST_MODEL` to choose a model.
+Set `RECEPTIONIST_MODEL` to choose a model (the default is
+`claude-sonnet-5-5`). From code, `ClaudeBackend` also takes `timeout`
+(seconds, default 30), `max_retries` (default 2), `backoff` and `max_backoff`
+(0.5 s doubling, capped at 8 s) and `max_history_messages` (default 40). The
+history cap only ever cuts just before something the caller said, so a tool
+call is never sent without its result; the agent keeps the full history
+either way.
 
 Options:
 
@@ -157,8 +191,12 @@ Options:
   appears next to it).
 - `--log calls.jsonl` appends one JSON line when the call ends: start and end
   time, caller turns, each tool call and whether it worked, bookings, messages
-  taken, and whether and why the call was handed off. Callers' names, numbers
-  and words are not written to the log.
+  taken, whether and why the call was handed off, token usage (`usage`:
+  `input_tokens`, `output_tokens`, cache counts when the API reports them, and
+  `model_calls`), and any replies the fact guard blocked (`fact_guard`: the
+  amount or time and whether the model rewrote it or the fallback was used).
+  Callers' names, numbers and words are not written to the log. Logs written
+  before these fields existed still load in `receptionist report`.
 - `receptionist report calls.jsonl` summarises a log. For the session above
   plus one call that left a message:
 
@@ -174,6 +212,66 @@ Hand-offs: 1 (50% of calls)
 Hand-off reasons:
   1 x My brakes just failed on the highway
 ```
+
+## The fact guard
+
+Before a reply goes to the caller, `factguard.py` pulls out every money amount
+and clock time in it and checks that each one has a source:
+
+- **Money**: amounts written with a `$` (`$69`, `$1,250.50`) or followed by
+  "dollars"/"bucks". Backed if it appears in a service price or FAQ answer, or
+  in a tool result from this call. An amount the caller said does not count,
+  so "it's $5, right?" cannot be confirmed into a price.
+- **Times**: `10am`, `10:30 p.m.`, `14:00`, `noon`. Backed if it is an opening
+  or closing time, appears in a FAQ answer or a tool result (open slots, a
+  booked time), or the caller said it ("6:30pm isn't open" is fine). A time
+  like `2:00` with no am/pm matches either half of the day.
+
+If anything is unbacked, the reply is not sent and is dropped from the
+history. The model is asked once more, with an added instruction naming the
+values it may not state. If that reply also fails, the caller hears a fixed
+line offering to take a message. Each blocked value goes in the call log. Set
+`fact_guard: false` in the config to switch it off.
+
+It does **not** catch: numbers in words ("sixty-nine dollars"), bare numbers
+("we open at 8"), the unsigned end of a range ("$50 to 100"), cents,
+percentages, dates, durations, or anything that is not a number. It checks
+that a value exists in a source, not that it is used correctly: a real price
+attached to the wrong service passes. Text the model says alongside a tool
+call (such as "let me check") is not checked. It is a backstop for the most
+damaging inventions, not proof that a reply is true.
+
+A real run, offline: a stand-in backend answers "How much is a tune-up?"
+with "A tune-up is $45.", then, after the correction, "Sorry, I meant $40.".
+The script prints the reply, `agent.fact_guard_events`, and the record
+`CallLog.record` returns. Output, unedited:
+
+```
+I want to make sure I give you the right information. Can I take your name and number so someone from the team can call you back?
+[{'kind': 'money', 'value': '$45', 'action': 'regenerated'}, {'kind': 'money', 'value': '$40', 'action': 'fallback'}]
+```
+
+and the call-log line it wrote:
+
+```json
+{"business": "Front Range Auto Repair", "started": "2026-12-08T09:30:00-07:00", "ended": "2026-12-08T09:30:00-07:00", "turns": 1, "tool_calls": [], "bookings": 0, "messages": 0, "handed_off": false, "handoff_kind": null, "handoff_reason": null, "usage": {"model_calls": 2}, "fact_guard": [{"kind": "money", "value": "$45", "action": "regenerated"}, {"kind": "money", "value": "$40", "action": "fallback"}]}
+```
+
+`receptionist report` over that log plus one offline call adds a line:
+
+```
+Calls: 2
+Caller turns: 3 (1.5 per call)
+Bookings: 0
+Messages taken: 0
+Tool errors: 0
+Hand-offs: 0 (0% of calls)
+Fact-guard blocks: 2 (1 fell back to taking a message)
+```
+
+With the Claude backend the report also shows `Tokens: N in, M out over K
+model calls`. That line comes from the API's `usage` field and has only been
+exercised against a stand-in client.
 
 ## Set it up for a business
 
@@ -194,8 +292,9 @@ escalate_when:
   - The caller is upset or asks for a manager
 ```
 
-Optional switches: `booking_enabled` (default `true`), `max_days_ahead`
-(default 60) and `max_bookings_per_conversation` (default 2).
+Optional switches: `booking_enabled` (default `true`), `fact_guard` (default
+`true`), `max_days_ahead` (default 60) and `max_bookings_per_conversation`
+(default 2).
 
 `receptionist` checks the file before the conversation starts and exits with
 status 2 and one line that says what to fix:
@@ -228,6 +327,7 @@ reply = agent.respond("Do you have anything Thursday morning?")
 print(reply.text)
 for event in reply.tool_events:
     print(event.name, event.args, event.result)
+print(reply.usage)              # e.g. {"input_tokens": 1150, "output_tokens": 52, "model_calls": 2}
 
 CallLog("calls.jsonl").record(agent)   # when the call ends
 ```
@@ -251,8 +351,10 @@ pip install -e '.[dev]'
 pytest
 ```
 
-158 tests cover config validation, the booking rules and the shared book
-file, each tool, the agent loop, the call log and both backends.
+216 tests cover config validation, the booking rules and the shared book
+file, each tool, the agent loop, the call log, both backends, the Claude
+backend's retries, stop reasons, history cap and usage capture
+(`tests/test_robustness.py`), and the fact guard (`tests/test_factguard.py`).
 `tests/test_regressions.py` has one test or group per bug found in review. A
 few worth reading:
 
@@ -264,21 +366,29 @@ few worth reading:
 
 The Claude backend is tested against a stand-in for the Anthropic client, so
 the tests check the request and response handling without calling the API. No
-test in this repo calls a real model.
+test in this repo calls a real model, and the retry, timeout and usage code
+has not been run against the real API: the stand-in mimics the error and
+response shapes in Anthropic's public docs.
 
 ## Not built yet
 
 - **Phone and SMS.** This is the conversation engine. It needs a voice or text
-  layer (Twilio, for example) in front of it to take real calls.
+  layer (Twilio, for example) in front of it to take real calls. An SMS webhook
+  adapter (`receptionist serve-sms`) is planned but not built.
 - **A real calendar.** Appointments live in memory or a JSON file that is safe
   to share on one machine. Google Calendar or a booking system would replace
-  `AppointmentBook`. There is no cancelling or rescheduling.
+  `AppointmentBook`. There is no cancelling or rescheduling, no dated
+  closures or holidays, and every service takes exactly one slot.
+- **A live check against the real model.** There is no script yet that runs a
+  fixed set of conversations against Claude and records results and token
+  usage, and no CI job for it or for secret scanning.
 - **Staff notifications.** Messages and hand-offs are recorded on the toolbox
   and counted in the call log, but not sent anywhere. The hand-off itself is a
   flag and a spoken line; connecting the caller to a person is the telephony
   layer's job.
-- **Checking what the model says.** Facts, `never_do` and `escalate_when` are
-  prompt instructions. Only tool calls are enforced in code.
+- **Checking the rest of what the model says.** The fact guard covers money
+  amounts and clock times. Other facts, `never_do` and `escalate_when` are
+  prompt instructions.
 - **Windows.** The book file lock has a Windows code path that has not been
   run, and timezone names need the `tzdata` package there.
 - **Measured behaviour with a model.** The offline backend proves the wiring.
