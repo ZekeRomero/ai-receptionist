@@ -241,7 +241,7 @@ _NOT_NAMES = {"not", "sure", "just", "so", "looking", "calling", "trying", "goin
               "wondering", "interested", "having", "here", "still", "also", "really", "very",
               "a", "an", "the", "ridiculous", "sorry", "afraid", "happy", "upset", "angry",
               "in", "on", "at", "ok", "okay", "fine", "good", "done", "late", "available",
-              "free", "busy", "back", "ready", "unable", "able", "interested", "new", "your",
+              "free", "busy", "back", "ready", "unable", "able", "new", "your",
               "my", "it", "that", "what", "how", "why", "getting", "being", "returning"}
 
 

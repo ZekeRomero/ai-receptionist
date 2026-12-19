@@ -12,7 +12,7 @@ import pytest
 
 from receptionist import AppointmentBook, ConfigError, Receptionist, RuleBackend, load_config
 from receptionist.backends import ModelTurn, ToolCall
-from receptionist.calendar import BookingError
+from receptionist.calendar import BookingError, BookStoreError
 from receptionist.cli import main
 from receptionist.config import parse_config
 from receptionist.tools import TOOLS, Toolbox
@@ -175,7 +175,7 @@ def test_bug03_a_failed_write_leaves_the_old_file_intact(config, tmp_path, monke
     before = path.read_text()
     import os
     monkeypatch.setattr(os, "replace", lambda *a, **k: (_ for _ in ()).throw(OSError("full")))
-    with pytest.raises(Exception):
+    with pytest.raises(BookStoreError):
         book.book(THU, time(11), "Sam Ortiz", "720-555-0110", "", NOW)
     assert path.read_text() == before
     assert [p.name for p in tmp_path.iterdir() if p.suffix == ".tmp"] == []
