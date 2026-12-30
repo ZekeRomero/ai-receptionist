@@ -25,8 +25,6 @@ def call(tool, /, **args):
     return ModelTurn(tool_calls=(ToolCall(f"t_{tool}", tool, args),))
 
 
-# -- extraction -----------------------------------------------------------------------
-
 @pytest.mark.parametrize("sentence, amounts", [
     ("An oil change is $69.", ["69.00"]),
     ("That's $1,250.50 total", ["1250.50"]),
@@ -43,21 +41,19 @@ def test_extract_money(sentence, amounts):
     ("Come at 10am", [{600}]),
     ("10:30 p.m. works", [{1350}]),
     ("we have 14:00", [{840}]),
-    ("we have 2:00", [{120, 840}]),          # no am/pm: either half of the day
+    ("we have 2:00", [{120, 840}]),
     ("open at noon", [{720}]),
     ("Call (303) 555-0142", []),
-    ("We open at 8.", []),                   # a bare number is not read as a time
+    ("We open at 8.", []),
 ])
 def test_extract_times(sentence, minutes):
     assert extract_times(sentence) == minutes
 
 
-# -- allowed sources ------------------------------------------------------------------
-
 def test_config_prices_and_hours_are_allowed(config):
     money, times = allowed_facts(config, [])
     assert {"69.00", "120.00"} <= {str(m) for m in money}
-    assert {480, 1020, 960} <= times          # 08:00, 17:00 and Friday's 16:00
+    assert {480, 1020, 960} <= times
 
 
 def test_tool_results_and_caller_times_are_allowed(config):
@@ -68,7 +64,7 @@ def test_tool_results_and_caller_times_are_allowed(config):
     ]
     money, times = allowed_facts(config, history)
     assert {600, 900} <= times
-    assert "50.00" not in {str(m) for m in money}   # a caller's price is not a fact
+    assert "50.00" not in {str(m) for m in money}
 
 
 def test_unsupported_lists_each_unbacked_value(config):
@@ -76,8 +72,6 @@ def test_unsupported_lists_each_unbacked_value(config):
     found = unsupported("Oil change is $69, a tune-up is $45, ready by 6pm.", money, times)
     assert found == [{"kind": "money", "value": "$45"}, {"kind": "time", "value": "6pm"}]
 
-
-# -- in the agent ---------------------------------------------------------------------
 
 def test_a_backed_reply_goes_out_untouched(config, clock):
     agent = Receptionist(config, Scripted(ModelTurn("An oil change is $69.")), clock=clock)
@@ -91,8 +85,8 @@ def test_an_invented_price_is_regenerated_once_with_a_correction(config, clock):
     agent = Receptionist(config, backend, clock=clock)
     reply = agent.respond("how much is a tune-up?")
     assert reply.text.startswith("I don't have a price")
-    assert "$45" in backend.calls[1]["system"]          # the correction names the value
-    assert all("$45" not in json.dumps(m) for m in agent.history)   # never sent, never kept
+    assert "$45" in backend.calls[1]["system"]
+    assert all("$45" not in json.dumps(m) for m in agent.history)
     assert agent.fact_guard_events == [
         {"kind": "money", "value": "$45", "action": "regenerated"}]
 

@@ -51,8 +51,6 @@ def config_with(**changes):
     return parse_config(raw)
 
 
-# -- 1. non-string tool arguments ---------------------------------------------
-
 @pytest.mark.parametrize("tool, args", [
     ("book_appointment", {**GOOD, "name": 123}),
     ("book_appointment", {**GOOD, "phone": 3035550199}),
@@ -83,8 +81,6 @@ def test_bug01_an_unexpected_failure_inside_a_tool_is_caught(config, book, clock
     result = Toolbox(config, book, clock).run("book_appointment", GOOD)
     assert "error" in result and "RuntimeError" in result["error"]
 
-
-# -- 2. a business that does not take bookings ----------------------------------
 
 def test_bug02_booking_tools_are_not_offered_when_booking_is_off(clock):
     from receptionist.tools import tools_for
@@ -121,8 +117,6 @@ def test_bug02_booking_enabled_must_be_true_or_false():
     assert parse_config(BASE).booking_enabled is True
 
 
-# -- 3. two processes on one book file ---------------------------------------------
-
 def test_bug03_two_books_on_one_file_see_each_other(config, tmp_path):
     path = tmp_path / "book.json"
     first, second = AppointmentBook(config, path), AppointmentBook(config, path)
@@ -154,7 +148,6 @@ def test_bug03_separate_processes_cannot_double_book_or_lose_bookings(tmp_path):
         "    print('shared-refused')\n"
         "book.book(date(2026, 12, 9), time(8 + n), f'Caller {n}', '303-555-0199', '', now)\n"
     )
-    # The child processes need the package importable even when it is not installed.
     src = str(EXAMPLE.parent.parent / "src")
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(
         filter(None, [src, os.environ.get("PYTHONPATH", "")]))}
@@ -164,7 +157,7 @@ def test_bug03_separate_processes_cannot_double_book_or_lose_bookings(tmp_path):
     assert all(p.returncode == 0 for p in procs)
     assert sum("shared-ok" in out for out in outputs) == 1
     saved = json.loads(path.read_text())
-    assert len(saved) == 7                                  # 1 shared slot + 6 own slots
+    assert len(saved) == 7
     assert len({(a["day"], a["start"]) for a in saved}) == 7
 
 
@@ -181,13 +174,11 @@ def test_bug03_a_failed_write_leaves_the_old_file_intact(config, tmp_path, monke
     assert [p.name for p in tmp_path.iterdir() if p.suffix == ".tmp"] == []
 
 
-# -- 4. threads on one in-memory book ------------------------------------------------
-
 def test_bug04_threads_cannot_double_book_one_slot(book, monkeypatch):
     original = book.slots
 
     def slow_slots(day):
-        time_module.sleep(0.01)   # widen the gap between the check and the append
+        time_module.sleep(0.01)
         return original(day)
 
     monkeypatch.setattr(book, "slots", slow_slots)
@@ -228,8 +219,6 @@ def test_bug04_threads_with_their_own_book_on_one_file(config, tmp_path):
     assert outcomes.count("ok") == 1 and len(json.loads(path.read_text())) == 1
 
 
-# -- 5. nothing runs after a hand-off ----------------------------------------------
-
 def test_bug05_tool_calls_after_a_transfer_in_the_same_turn_do_not_run(config, clock):
     backend = Scripted(calls(("transfer_to_human", {"reason": "upset caller"}),
                              ("book_appointment", GOOD)),
@@ -239,7 +228,7 @@ def test_bug05_tool_calls_after_a_transfer_in_the_same_turn_do_not_run(config, c
     assert agent.book.appointments == []
     assert [e.name for e in reply.tool_events] == ["transfer_to_human"]
     assert reply.handed_off is True and config.phone in reply.text
-    assert len(backend.calls) == 1          # the loop ended; the model was not asked again
+    assert len(backend.calls) == 1
 
 
 def test_bug05_calls_before_the_transfer_still_run_and_history_stays_paired(config, clock):
@@ -253,13 +242,10 @@ def test_bug05_calls_before_the_transfer_still_run_and_history_stays_paired(conf
     assert agent.toolbox.messages == []
     uses = [b["id"] for b in agent.history[1]["content"] if b["type"] == "tool_use"]
     results = [b["tool_use_id"] for b in agent.history[2]["content"]]
-    assert uses == results                  # every tool_use has a result, as the API requires
+    assert uses == results
 
-
-# -- 6. the business's timezone ------------------------------------------------------
 
 def test_bug06_now_follows_the_configured_zone(config):
-    # 03:00 UTC on the 9th is 20:00 on the 8th in Denver: after closing, still Tuesday.
     utc_clock = lambda: datetime(2026, 12, 9, 3, 0, tzinfo=timezone.utc)  # noqa: E731
     backend = Scripted(ModelTurn("ok"))
     agent = Receptionist(config, backend, clock=utc_clock)
@@ -290,8 +276,6 @@ def test_bug06_unknown_timezone_is_rejected_at_load():
     assert parse_config(BASE).timezone == "UTC"
 
 
-# -- 7, 8. nulls and scalars in the config ------------------------------------------
-
 def test_bug07_null_address_and_tone_do_not_become_the_word_none():
     config = parse_config({**BASE, "address": None, "tone": None, "timezone": None})
     assert config.address == "" and config.tone == "Friendly and brief."
@@ -313,8 +297,6 @@ def test_bug08_wrong_shapes_are_rejected_by_name(field, value):
     with pytest.raises(ConfigError, match=field):
         parse_config({**BASE, field: value})
 
-
-# -- 9. errors that used to be tracebacks ------------------------------------------
 
 def run_cli(capsys, *argv):
     code = main(list(argv))
@@ -346,7 +328,7 @@ def test_bug09_unreadable_config_files_exit_2(tmp_path, capsys):
     binary = tmp_path / "latin1.yaml"
     binary.write_bytes("name: Caf\xe9\nphone: '1'\n".encode("latin-1"))
     assert_one_line_config_error(*run_cli(capsys, str(binary)))
-    assert_one_line_config_error(*run_cli(capsys, str(tmp_path)))            # a directory
+    assert_one_line_config_error(*run_cli(capsys, str(tmp_path)))
     assert_one_line_config_error(*run_cli(capsys, str(tmp_path / "nope.yaml")))
 
 
@@ -359,7 +341,7 @@ def test_bug09_corrupt_or_wrong_shaped_book_file_exits_2(tmp_path, capsys, conte
     book = tmp_path / "book.json"
     book.write_text(content)
     assert_one_line_config_error(*run_cli(capsys, str(EXAMPLE), "--book", str(book)))
-    assert book.read_text() == content       # never overwritten
+    assert book.read_text() == content
 
 
 def test_bug09_book_path_that_is_a_directory_exits_2(tmp_path, capsys):
@@ -367,13 +349,11 @@ def test_bug09_book_path_that_is_a_directory_exits_2(tmp_path, capsys):
 
 
 def test_bug09_claude_backend_without_the_sdk_exits_2(capsys, monkeypatch):
-    monkeypatch.setitem(sys.modules, "anthropic", None)     # makes `import anthropic` fail
+    monkeypatch.setitem(sys.modules, "anthropic", None)
     code, err = run_cli(capsys, str(EXAMPLE), "--backend", "claude")
     assert_one_line_config_error(code, err)
     assert "anthropic" in err and "pip install" in err
 
-
-# -- 10. unknown keys, closed days, unquoted times -----------------------------------
 
 @pytest.mark.parametrize("key, hint", [("servces", "services"), ("adress", "address"),
                                        ("escalate", "escalate_when"), ("hour", "hours")])
@@ -411,10 +391,8 @@ def test_bug10_duplicate_keys_in_the_file_are_rejected(tmp_path):
         load_config(path)
 
 
-# -- 11. why a day has no times --------------------------------------------------------
-
 def test_bug11_check_availability_says_why_a_day_is_empty(config, book):
-    late = lambda: datetime(2026, 12, 8, 17, 30)  # noqa: E731  Tuesday, after closing
+    late = lambda: datetime(2026, 12, 8, 17, 30)  # noqa: E731
     box = Toolbox(config, book, late)
     assert box.run("check_availability", {"date": "2026-12-07"})["status"] == "past"
     today = box.run("check_availability", {"date": "2026-12-08"})
@@ -443,13 +421,10 @@ def test_bug11_a_weekday_whose_time_has_passed_means_next_week(config):
     reply = rules(config, friday_evening).respond("Can I book Friday at 8am?")
     assert reply.tool_events[0].args == {"date": "2026-12-18"}
     assert "8:00 AM on Friday" in reply.text
-    # ...but earlier the same day it still means today
     friday_morning = lambda: datetime(2026, 12, 11, 7, 0)  # noqa: E731
     reply = rules(config, friday_morning).respond("Can I book Friday at 8am?")
     assert reply.tool_events[0].args == {"date": "2026-12-11"}
 
-
-# -- 12. getting out of a flow ---------------------------------------------------------
 
 def test_bug12_fact_questions_and_never_mind_break_out_of_booking(config, clock):
     agent = rules(config, clock)
@@ -458,7 +433,6 @@ def test_bug12_fact_questions_and_never_mind_break_out_of_booking(config, clock)
     assert "1200 Example St" in agent.respond("where are you located?").text
     cancelled = agent.respond("actually never mind")
     assert "What day" not in cancelled.text and "No problem" in cancelled.text
-    # the flow is really gone: a day on its own no longer books
     after = agent.respond("Thursday")
     assert after.tool_events == ()
 
@@ -480,8 +454,6 @@ def test_bug12_message_flow_does_not_swallow_every_later_line(config, clock):
     assert "not sure" in agent.respond("Do you sell tires for a 1962 tractor?").text
     assert agent.toolbox.messages == []
 
-
-# -- 13/14. escalation and names in the offline backend -------------------------------
 
 @pytest.mark.parametrize("line", [
     "my brakes just failed on the highway",
@@ -511,7 +483,7 @@ def test_bug13_a_keyword_in_passing_does_not_escalate(config, clock, line, expec
 @pytest.mark.parametrize("line, name", [
     ("my name is dana lee, 303-555-0199", "Dana Lee"),
     ("My name is Mary-Jane O'Neil, 303-555-0199", "Mary-Jane O'Neil"),
-    ("it's d'angelo ruiz-ortega, 303-555-0199", None),          # no name phrase: not guessed
+    ("it's d'angelo ruiz-ortega, 303-555-0199", None),
     ("name's sam ortiz and my number is 303-555-0199", "Sam Ortiz"),
     ("this is Dana Lee, 303-555-0199", "Dana Lee"),
     ("i'm dana lee, 303-555-0199", "Dana Lee"),
@@ -539,8 +511,6 @@ def test_bug14_the_offline_backend_says_what_it_does_not_read():
     readme = " ".join((EXAMPLE.parent.parent / "README.md").read_text().split())
     assert "does not read `escalate_when` or `never_do`" in readme
 
-
-# -- 15. loose argument validation -----------------------------------------------------
 
 @pytest.mark.parametrize("change, fragment", [
     ({"date": "9999-12-30"}, "days ahead"),
@@ -572,8 +542,8 @@ def test_bug15_names_and_services_are_normalised(config, book, clock):
 def test_bug15_booking_horizon_is_configurable(book, clock):
     config = config_with(max_days_ahead=3)
     box = Toolbox(config, AppointmentBook(config), clock)
-    assert box.run("book_appointment", GOOD)["booked"] is True            # 2 days ahead
-    late = box.run("book_appointment", {**GOOD, "date": "2026-12-14"})    # 6 days ahead
+    assert box.run("book_appointment", GOOD)["booked"] is True
+    late = box.run("book_appointment", {**GOOD, "date": "2026-12-14"})
     assert "3 days ahead" in late["error"]
     assert box.run("check_availability", {"date": "2026-12-14"})["status"] == "too_far_ahead"
     with pytest.raises(ConfigError, match="max_days_ahead"):
@@ -604,8 +574,6 @@ def test_bug15_one_conversation_cannot_fill_the_calendar(config, clock):
         config_with(max_bookings_per_conversation=-1)
 
 
-# -- 16. an empty model turn -----------------------------------------------------------
-
 @pytest.mark.parametrize("turn", [ModelTurn(""), ModelTurn("   \n")])
 def test_bug16_an_empty_turn_fails_safe_and_is_not_stored(config, clock, turn):
     agent = Receptionist(config, Scripted(turn), clock=clock)
@@ -617,8 +585,6 @@ def test_bug16_an_empty_turn_fails_safe_and_is_not_stored(config, clock, turn):
             assert all(b.get("text", "x").strip() for b in message["content"]
                        if b["type"] == "text")
 
-
-# -- 17. the offline backend's marker ------------------------------------------------
 
 def test_bug17_text_from_other_backends_is_passed_through_untouched(config, clock):
     text = "Type [message] in the subject line. [message]"
@@ -633,8 +599,6 @@ def test_bug17_the_rule_backend_never_shows_a_marker(config, clock):
     assert "[" not in reply.text
     assert all("[message]" not in json.dumps(m) for m in agent.history)
 
-
-# -- transcript -------------------------------------------------------------------------
 
 def test_transcript_includes_fail_safe_internal_transfer_and_later_replies(config, clock):
     class Down:
@@ -662,8 +626,6 @@ def test_transcript_marks_tool_calls_skipped_after_a_hand_off(config, clock):
     assert [line["tool"] for line in skipped] == ["book_appointment"]
     assert lines[-1] == {"speaker": "agent", "text": reply.text}
 
-
-# -- call log ---------------------------------------------------------------------------
 
 def test_call_log_writes_one_json_line_per_call(config, clock, tmp_path):
     from receptionist import CallLog
@@ -724,7 +686,7 @@ def test_cli_log_flag_and_report_command(tmp_path, capsys, monkeypatch):
     assert main([str(EXAMPLE), "--log", str(log)]) == 0
     feed(monkeypatch, "Can someone call me back?", "My name is Dana Lee, 303-555-0199")
     assert main([str(EXAMPLE), "--log", str(log), "--show-tools"]) == 0
-    feed(monkeypatch)                         # caller hangs up straight away: nothing to log
+    feed(monkeypatch)
     assert main([str(EXAMPLE), "--log", str(log)]) == 0
     capsys.readouterr()
     assert len(log.read_text().splitlines()) == 2

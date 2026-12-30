@@ -65,16 +65,12 @@ def backend(client, **kwargs):
 USER = [{"role": "user", "content": "hi"}]
 
 
-# -- timeout --------------------------------------------------------------------------
-
 def test_every_request_carries_the_timeout():
     client = FakeClient(response(text("hello")))
     made, _ = backend(client, timeout=12.5)
     made.complete("sys", USER, TOOLS)
     assert client.requests[0]["timeout"] == 12.5
 
-
-# -- retries --------------------------------------------------------------------------
 
 @pytest.mark.parametrize("error", [StatusError(429), StatusError(529), StatusError(500),
                                    StatusError(503), APIConnectionError("reset")])
@@ -128,8 +124,6 @@ def test_persistent_overload_reaches_the_caller_as_a_hand_off(config, clock):
     assert agent.toolbox.transfers == ["model error: StatusError"]
 
 
-# -- stop reasons ---------------------------------------------------------------------
-
 @pytest.mark.parametrize("reason", ["end_turn", "stop_sequence"])
 def test_normal_stop_reasons_pass_text_through(reason):
     turn = backend(FakeClient(response(text("hi"), stop_reason=reason)))[0].complete(
@@ -176,8 +170,6 @@ def test_a_missing_stop_reason_is_accepted_for_older_fakes():
     assert turn.text == "hi" and turn.stop_reason == "" and turn.usage is None
 
 
-# -- history cap ----------------------------------------------------------------------
-
 def _exchange(n):
     """One caller line, a tool call, its result and an answer: four messages."""
     return [
@@ -211,7 +203,7 @@ def test_trim_history_starts_on_a_caller_line_and_never_splits_tool_pairs():
 
 
 def test_trim_history_keeps_the_current_turn_even_when_it_exceeds_the_cap():
-    history = _exchange(1) + _exchange(2)[:3]   # the turn in progress: user, tool, result
+    history = _exchange(1) + _exchange(2)[:3]
     kept = trim_history(history, 2)
     assert kept == history[4:]
 
@@ -225,8 +217,6 @@ def test_backend_sends_a_capped_history_but_the_agent_keeps_all_of_it(config, cl
     assert client.requests[-1]["messages"][-1]["content"] == "question 29"
     assert len(agent.history) == 60
 
-
-# -- token usage ----------------------------------------------------------------------
 
 def test_usage_is_captured_per_call_and_summed_per_reply(config, clock):
     client = FakeClient(

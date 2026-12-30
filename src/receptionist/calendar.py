@@ -36,9 +36,9 @@ from typing import Any, Iterator
 
 from .config import BusinessConfig, ConfigError
 
-try:  # POSIX
+try:
     import fcntl
-except ImportError:  # pragma: no cover - Windows
+except ImportError:  # pragma: no cover
     fcntl = None  # type: ignore[assignment]
     try:
         import msvcrt
@@ -51,7 +51,6 @@ _PHONE_CHARS = re.compile(r"^\+?[\d\s().\-]+(?:\s?(?:x|ext\.?)\s?\d{1,6})?$", re
 _ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
-# Why a day has (or has no) bookable times.
 OPEN, CLOSED, PAST, FULL, TOO_FAR = "open", "closed", "past", "fully_booked", "too_far_ahead"
 
 
@@ -65,8 +64,8 @@ class BookStoreError(ConfigError):
 
 @dataclass(frozen=True)
 class Appointment:
-    day: str  # ISO date
-    start: str  # HH:MM
+    day: str
+    start: str
     name: str
     phone: str
     service: str = ""
@@ -111,14 +110,14 @@ def _file_lock(path: Path) -> Iterator[None]:
     try:
         if fcntl is not None:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        elif msvcrt is not None:  # pragma: no cover - Windows
+        elif msvcrt is not None:  # pragma: no cover
             handle.seek(0)
             msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
         yield
     finally:
         if fcntl is not None:
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        elif msvcrt is not None:  # pragma: no cover - Windows
+        elif msvcrt is not None:  # pragma: no cover
             handle.seek(0)
             msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
         handle.close()
@@ -131,9 +130,8 @@ class AppointmentBook:
         self._lock = threading.Lock()
         self._appointments: list[Appointment] = []
         if self.path:
-            self._appointments = self._read()   # fail at startup, not on the first booking
+            self._appointments = self._read()
 
-    # -- storage ----------------------------------------------------------------
     def _read(self) -> list[Appointment]:
         assert self.path is not None
         try:
@@ -201,7 +199,7 @@ class AppointmentBook:
             except OSError as exc:
                 raise BookStoreError(f"cannot lock book file {self.path}: {exc}") from None
             try:
-                self._appointments = self._read()   # another process may have booked
+                self._appointments = self._read()
                 yield
             finally:
                 lock.__exit__(None, None, None)
@@ -216,7 +214,6 @@ class AppointmentBook:
     def appointments(self) -> list[Appointment]:
         return list(self._current())
 
-    # -- availability -----------------------------------------------------------
     def slots(self, day: date) -> list[time]:
         """Every slot the business offers on a day, booked or not."""
         span = self.config.hours_for(day.weekday())
@@ -258,10 +255,9 @@ class AppointmentBook:
         if self.open_slots(day, now):
             return OPEN
         if all(datetime.combine(day, s) <= now for s in slots):
-            return PAST            # today, after the last slot has started
+            return PAST
         return FULL
 
-    # -- booking ----------------------------------------------------------------
     def book(self, day: date, start: time, name: str, phone: str, service: str,
              now: datetime) -> Appointment:
         name, phone = clean_name(name), clean_phone(phone)

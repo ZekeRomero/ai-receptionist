@@ -6,7 +6,7 @@ import pytest
 from receptionist import AppointmentBook, load_config
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "business.yaml"
-NOW = datetime(2026, 12, 8, 9, 30)  # a Tuesday morning
+NOW = datetime(2026, 12, 8, 9, 30)
 
 
 @pytest.fixture

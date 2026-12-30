@@ -9,7 +9,7 @@ from receptionist.config import parse_config
 def test_example_config_loads(config):
     assert config.name == "Front Range Auto Repair"
     assert config.hours_for(0) == (time(8), time(17))
-    assert config.hours_for(5) is None  # Saturday: closed
+    assert config.hours_for(5) is None
     assert "Oil change" in config.service_names()
 
 

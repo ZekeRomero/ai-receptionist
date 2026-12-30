@@ -13,7 +13,7 @@ THU = date(2026, 12, 10)
 def test_slots_follow_business_hours(book):
     slots = book.slots(THU)
     assert slots[0] == time(8) and slots[-1] == time(16) and len(slots) == 9
-    assert book.slots(date(2026, 12, 12)) == []  # Saturday
+    assert book.slots(date(2026, 12, 12)) == []
 
 
 def test_friday_closes_an_hour_early(book):
@@ -49,7 +49,7 @@ def test_no_double_booking(book):
 
 def test_earlier_slots_today_are_not_offered(book):
     today = NOW.date()
-    assert book.open_slots(today, NOW)[0] == time(10)  # it's 9:30
+    assert book.open_slots(today, NOW)[0] == time(10)
 
 
 def test_appointments_persist_to_disk(config, tmp_path):
