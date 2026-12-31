@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, CallLogError, BackendUnavailable) as exc:
         print(f"Config error: {_one_line(exc)}", file=sys.stderr)
         return EXIT_INVALID
-    except Exception as exc:  # the SDK refusing to start, for example with no API key
+    except Exception as exc:
         print(f"Config error: could not start the {args.backend} backend: "
               f"{_one_line(exc)}", file=sys.stderr)
         return EXIT_INVALID

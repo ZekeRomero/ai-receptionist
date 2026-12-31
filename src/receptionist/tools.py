@@ -134,7 +134,6 @@ class Toolbox:
             if not isinstance(name, str) or name not in _SCHEMAS:
                 return {"error": f"unknown tool: {name}"}
             if name == "transfer_to_human":
-                # A hand-off is the safe exit, so it is never refused over its arguments.
                 reason = args.get("reason") if isinstance(args, dict) else args
                 return self._transfer_to_human(reason)
             if name in BOOKING_TOOLS and not self.config.booking_enabled:
@@ -145,7 +144,7 @@ class Toolbox:
             return getattr(self, f"_{name}")(**args)
         except (BookingError, ValueError) as exc:
             return {"error": str(exc)}
-        except Exception as exc:  # a tool bug must not take the call down with it
+        except Exception as exc:
             return {"error": f"{name} failed unexpectedly ({type(exc).__name__}); "
                              "offer to take a message or hand off"}
 

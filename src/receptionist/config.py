@@ -58,15 +58,11 @@ class BusinessConfig:
         return [s.name for s in self.services]
 
 
-# --------------------------------------------------------------------------
-# Time: everything is reckoned in the business's own zone
-# --------------------------------------------------------------------------
-
 def _zone(name: str) -> tzinfo:
     try:
         return ZoneInfo(name)
     except Exception:
-        if name.upper() == "UTC":  # works even where no timezone database is installed
+        if name.upper() == "UTC":
             return timezone.utc
         raise ConfigError(
             f"timezone: {name!r} is not a known timezone; use a name like "
@@ -91,10 +87,6 @@ def business_now(config: BusinessConfig, clock: Clock | None = None) -> datetime
     """Business-local wall time as a naive datetime, which is what the calendar compares."""
     return business_now_aware(config, clock).replace(tzinfo=None)
 
-
-# --------------------------------------------------------------------------
-# Parsing
-# --------------------------------------------------------------------------
 
 def _hint(key: Any, allowed: tuple[str, ...]) -> str:
     close = difflib.get_close_matches(str(key), allowed, n=1, cutoff=0.5)
@@ -176,7 +168,7 @@ def _parse_hours(raw: Any) -> dict[str, tuple[time, time]]:
             raise ConfigError(f"hours: unknown day {day!r} (use {', '.join(DAYS)})")
         if span is None or span is False or (isinstance(span, str)
                                              and span.strip().lower() in _CLOSED):
-            continue  # closed that day
+            continue
         if not isinstance(span, (list, tuple)) or len(span) != 2:
             raise ConfigError(f"hours.{day}: expected [open, close] such as "
                               f"['08:00', '17:00'], or 'closed'; got {span!r}")
@@ -287,7 +279,7 @@ def load_config(path: str | Path) -> BusinessConfig:
     except OSError as exc:
         raise ConfigError(f"cannot read {path}: {exc.strerror or exc}") from None
     try:
-        raw = yaml.load(text, Loader=_StrictLoader)  # noqa: S506 - a SafeLoader subclass
+        raw = yaml.load(text, Loader=_StrictLoader)  # noqa: S506
     except yaml.YAMLError as exc:
         raise ConfigError("config is not valid YAML: " + " ".join(str(exc).split())) from None
     return parse_config(raw)

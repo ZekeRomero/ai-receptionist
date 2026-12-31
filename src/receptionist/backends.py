@@ -57,11 +57,8 @@ class ModelTurnError(RuntimeError):
     """The model answered, but the answer must not be used (truncated, refused, unknown)."""
 
 
-# Stop reasons whose content is complete and safe to act on.
 _COMPLETE = {"end_turn", "stop_sequence", "tool_use"}
-# Statuses worth another attempt: timeout, conflict, rate limit, server errors, overloaded.
 _RETRY_STATUSES = {408, 409, 429, 500, 502, 503, 504, 529}
-# The SDK's network-level failures, matched by name so the SDK need not be importable.
 _RETRY_NAMES = {"APIConnectionError", "APITimeoutError", "ConnectionError", "TimeoutError"}
 _USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens",
                  "cache_read_input_tokens")
@@ -127,7 +124,7 @@ class ClaudeBackend:
                  sleep: Callable[[float], None] = time.sleep):
         if client is None:
             try:
-                import anthropic  # imported lazily so the package works without it
+                import anthropic
             except ImportError:
                 raise BackendUnavailable(
                     "the claude backend needs the 'anthropic' package; run: "
@@ -159,7 +156,7 @@ class ClaudeBackend:
                 if attempt == self.max_retries or not _is_transient(exc):
                     raise
                 self._sleep(self._delay(exc, attempt))
-        raise AssertionError("unreachable")  # the loop always returns or raises
+        raise AssertionError("unreachable")
 
     def _delay(self, exc: BaseException, attempt: int) -> float:
         """Exponential backoff, or the server's retry-after; never above max_backoff."""
@@ -178,8 +175,6 @@ class ClaudeBackend:
         """
         stop = getattr(response, "stop_reason", None) or ""
         if stop and stop not in _COMPLETE:
-            # max_tokens may have cut a tool call's arguments short; refusal and
-            # anything unknown leave nothing a caller should hear. Fail safe.
             raise ModelTurnError(f"unusable model turn (stop_reason={stop})")
         text = "".join(b.text for b in response.content if b.type == "text")
         calls = tuple(
@@ -191,10 +186,6 @@ class ClaudeBackend:
         return ModelTurn(text.strip(), calls, stop, _usage(response))
 
 
-# --------------------------------------------------------------------------
-# Offline rule backend
-# --------------------------------------------------------------------------
-
 _PHONE = re.compile(r"\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}")
 _TIME_12 = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", re.I)
 _TIME_24 = re.compile(r"\b([01]?\d|2[0-3]):([0-5]\d)\b")
@@ -204,7 +195,6 @@ _MESSAGE = re.compile(r"leave a message|take a message|call me back|give me a ca
 _CANCEL = re.compile(r"\b(never\s?mind|forget (it|that|about it)|cancel (it|that)|"
                      r"no thanks?|not anymore|changed my mind)\b", re.I)
 
-# Escalation. These are fixed patterns; the owner's `escalate_when` lines are not read.
 _PERSON = r"(?:manager|supervisor|owner|human|person|someone|somebody|representative|operator)"
 _WANTS_PERSON = re.compile(
     rf"\b(?:speak|talk)\w*\s+(?:to|with)\s+(?:(?:a|an|the|your|some)\s+)?"
@@ -227,8 +217,6 @@ _EMERGENCY = re.compile(
     r"went\s+out|gave\s+out|(?:not|aren'?t|isn'?t|stopped)\s+working|blew(?:\s+out)?|"
     r"fell\s+off|locked\s+up)\b", re.I)
 
-# Names. "my name is" is trusted in any case; "I'm ..." is only trusted when what
-# follows is capitalised, or comes with a phone number and is not an ordinary word.
 _NAME_WORD = r"[A-Za-z][A-Za-z'’\-]*"
 _NAME_TAIL = rf"\s+({_NAME_WORD}(?:\s+{_NAME_WORD}){{0,3}})"
 _NAME_STRONG = re.compile(r"\b(?:my name is|my name's|the name is|name is|name's)" + _NAME_TAIL,
@@ -241,7 +229,7 @@ _NOT_NAMES = {"not", "sure", "just", "so", "looking", "calling", "trying", "goin
               "wondering", "interested", "having", "here", "still", "also", "really", "very",
               "a", "an", "the", "ridiculous", "sorry", "afraid", "happy", "upset", "angry",
               "in", "on", "at", "ok", "okay", "fine", "good", "done", "late", "available",
-              "free", "busy", "back", "ready", "unable", "able", "interested", "new", "your",
+              "free", "busy", "back", "ready", "unable", "able", "new", "your",
               "my", "it", "that", "what", "how", "why", "getting", "being", "returning"}
 
 
@@ -284,7 +272,7 @@ def _find_phone(text: str) -> str | None:
 def _tidy_name(words: list[str]) -> str:
     def tidy(word: str) -> str:
         if word != word.lower():
-            return word                      # the caller's own capitals: O'Neil, McKay
+            return word
         return re.sub(r"(^|['’\-])([a-z])", lambda m: m.group(1) + m.group(2).upper(), word)
     return " ".join(tidy(word) for word in words)
 
@@ -347,8 +335,8 @@ class RuleBackend:
     config: BusinessConfig
     clock: Clock | None = None
     _counter: int = field(default=0, repr=False)
-    _flow: str | None = field(default=None, repr=False)   # "booking", "message" or None
-    _since: int = field(default=0, repr=False)            # caller line the flow started on
+    _flow: str | None = field(default=None, repr=False)
+    _since: int = field(default=0, repr=False)
 
     def _now(self) -> datetime:
         return business_now(self.config, self.clock)
@@ -359,11 +347,10 @@ class RuleBackend:
 
     def complete(self, system, messages, tools) -> ModelTurn:
         texts = _user_texts(messages)
-        if isinstance(messages[-1]["content"], list):  # tool results came back
+        if isinstance(messages[-1]["content"], list):
             return self._after_tool(messages, texts)
         return self._after_user(texts)
 
-    # -- caller said something ------------------------------------------------
     def _after_user(self, texts: list[str]) -> ModelTurn:
         text = texts[-1]
         lowered = text.lower()
@@ -389,8 +376,6 @@ class RuleBackend:
             return self._booking_step(texts) if self._flow == "booking" \
                 else self._message_step(texts)
 
-        # Not part of a flow: a question about the business gets its answer even while
-        # a booking or a message is half finished.
         if (fact := self._fact(lowered)) is not None:
             return ModelTurn(fact)
         if self._flow:
@@ -421,7 +406,6 @@ class RuleBackend:
                 return answer
         return None
 
-    # -- flows ------------------------------------------------------------------
     def _start(self, flow: str, texts: list[str]) -> None:
         if self._flow != flow:
             self._flow, self._since = flow, len(texts) - 1
@@ -466,7 +450,6 @@ class RuleBackend:
         return ModelTurn("Happy to take a message. What's your name and the best "
                          "number to reach you?")
 
-    # -- a tool just ran --------------------------------------------------------
     def _after_tool(self, messages, texts) -> ModelTurn:
         call = next(b for b in messages[-2]["content"] if b["type"] == "tool_use")
         result = json.loads(messages[-1]["content"][0]["content"])
@@ -488,7 +471,6 @@ class RuleBackend:
             day = date.fromisoformat(result["date"])
             return ModelTurn(f"You're booked for {day:%A, %B %d} at {_pretty(result['time'])}, "
                              f"{result['name']}. See you then.")
-        # check_availability
         day = date.fromisoformat(result["date"])
         slots = result["open_slots"]
         if not slots:
@@ -517,7 +499,6 @@ class RuleBackend:
         return ModelTurn(prefix + f"On {day:%A, %B %d} I have "
                          + ", ".join(_pretty(s) for s in slots) + ". Which works best?")
 
-    # -- helpers --------------------------------------------------------------
     def _details(self, texts: list[str]) -> dict[str, Any]:
         """What the caller has told us. Day, time and service come from the current
         flow only; a name and number given earlier in the call still count."""
@@ -529,7 +510,7 @@ class RuleBackend:
         if found is not None:
             day, by_weekday = found
             if by_weekday and day == now.date() and self._too_late_today(now, wanted_time):
-                day += timedelta(days=7)     # "Friday", said on Friday evening: next week
+                day += timedelta(days=7)
         service = _latest(flow_texts, lambda t: next(
             (s.name for s in self.config.services if s.name.lower() in t.lower()), None))
         return {"day": day, "time": wanted_time, "name": _latest(texts, _find_name),

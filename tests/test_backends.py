@@ -48,7 +48,6 @@ def test_claude_backend_drives_a_full_booking(config, clock):
     reply = agent.respond("Oil change Thursday at 10, Dana Lee, 303-555-0199")
     assert reply.text == "You're all set for Thursday at 10."
     assert [a.start for a in agent.book.appointments] == ["10:00"]
-    # the second request must include the first tool's result
     last = client.requests[1]["messages"][-1]["content"][0]
     assert last["type"] == "tool_result" and last["tool_use_id"] == "toolu_check_availability"
 

@@ -30,7 +30,7 @@ def test_book_then_slot_disappears(config, book, clock):
 def test_errors_come_back_as_data_never_exceptions(config, book, clock):
     box = make(config, book, clock)
     assert "unknown tool" in box.run("delete_everything", {})["error"]
-    assert "unknown tool" in box.run("run", {})["error"]  # no reaching into internals
+    assert "unknown tool" in box.run("run", {})["error"]
     assert "YYYY-MM-DD" in box.run("check_availability", {"date": "next week"})["error"]
     assert "bad arguments" in box.run("check_availability", {})["error"]
     assert "bad arguments" in box.run("take_message", {"name": "x", "bogus": 1})["error"]

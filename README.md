@@ -1,11 +1,39 @@
 # AI Receptionist
 
+[![tests](https://github.com/ZekeRomero/ai-receptionist/actions/workflows/tests.yml/badge.svg)](https://github.com/ZekeRomero/ai-receptionist/actions/workflows/tests.yml)
+![python](https://img.shields.io/badge/python-3.10%20%7C%203.12%20%7C%203.13-blue)
+[![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 An AI front desk for a small business. It answers questions about hours,
 services and prices, books appointments, takes messages, and hands the caller
-to a person when it should.
+to a person when it should. It is aimed at shops that lose calls because
+nobody is free to pick up, such as auto repair shops, dental offices and
+home-services trades.
 
 Everything it knows about a business comes from one YAML file, so setting it up
-for a new shop means editing a config, not code.
+for a new shop means editing a config, not code. The model does the talking;
+plain code enforces the booking rules, checks every price and time in a reply
+against the config, and hands the caller to a person when anything fails.
+
+## Try it in a minute (no API key)
+
+```bash
+git clone https://github.com/ZekeRomero/ai-receptionist
+cd ai-receptionist
+python -m venv .venv && source .venv/bin/activate
+pip install -e .
+receptionist examples/business.yaml --show-tools
+```
+
+Type as the caller and press Ctrl-D to hang up. This runs the offline rule
+backend, a keyword matcher for demos; to use Claude, see
+[Run it with Claude](#run-it-with-claude).
+
+Related projects: [agent-evals](https://github.com/ZekeRomero/agent-evals)
+runs scripted conversations against this agent and gates releases on the pass
+rate, and [smb-agent-kit](https://github.com/ZekeRomero/smb-agent-kit) turns
+an owner's intake questionnaire into this project's `business.yaml`, test
+scenarios and a rollout plan.
 
 This is a real session with the offline rule backend (`receptionist
 examples/business.yaml --show-tools --book book.json --log calls.jsonl`, run on
@@ -151,14 +179,7 @@ The four tools: `check_availability`, `book_appointment`, `take_message`,
 closed Saturday" and "that day has passed" are not both reported as "fully
 booked".
 
-## Run it
-
-```bash
-pip install -e .
-receptionist examples/business.yaml --show-tools
-```
-
-That uses the offline rule backend, which needs no API key.
+## Run it with Claude
 
 **The offline backend is for demos and plumbing tests only.** It is a keyword
 matcher, not a model. It does not read `escalate_when` or `never_do` from the
@@ -381,7 +402,8 @@ response shapes in Anthropic's public docs.
   closures or holidays, and every service takes exactly one slot.
 - **A live check against the real model.** There is no script yet that runs a
   fixed set of conversations against Claude and records results and token
-  usage, and no CI job for it or for secret scanning.
+  usage, and no CI job for it. (CI runs the test suite on Python 3.10, 3.12
+  and 3.13, and a gitleaks secret scan over the full history.)
 - **Staff notifications.** Messages and hand-offs are recorded on the toolbox
   and counted in the call log, but not sent anywhere. The hand-off itself is a
   flag and a spoken line; connecting the caller to a person is the telephony

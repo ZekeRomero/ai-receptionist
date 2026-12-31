@@ -59,9 +59,9 @@ class Receptionist:
             self.book = AppointmentBook(self.config)
         self.toolbox = Toolbox(self.config, self.book, self.clock)
         self.started_at = business_now_aware(self.config, self.clock)
-        self.handoff_kind: str | None = None  # "requested" by the model, or "fail_safe"
+        self.handoff_kind: str | None = None
         self._transcript: list[dict[str, Any]] = []
-        self.usage: dict[str, int] = {}          # whole call, same keys as Reply.usage
+        self.usage: dict[str, int] = {}
         self.fact_guard_events: list[dict[str, str]] = []
         self._turn_usage: dict[str, int] = {}
 
@@ -79,18 +79,17 @@ class Receptionist:
         self.history.append({"role": "user", "content": user_text})
         self._turn_usage = {}
         system = build_system_prompt(self.config, self.now())
-        correction = ""                 # set once if the fact guard blocked a draft
+        correction = ""
         tools = tools_for(self.config)
         events: list[ToolEvent] = []
 
         for _ in range(self.max_steps):
             try:
                 turn = self._complete(system + correction, tools)
-            except Exception as exc:  # model or network failure: a caller is still waiting
+            except Exception as exc:
                 return self._fail_safe(_error_reason(exc), events)
             text = (turn.text or "").strip()
             if not text and not turn.tool_calls:
-                # Nothing to say and nothing to do is a failure, not a reply.
                 return self._fail_safe("model returned an empty reply", events)
 
             blocks: list[dict[str, Any]] = []
@@ -105,7 +104,7 @@ class Receptionist:
                 blocked = self._blocked_facts(text)
                 if not blocked:
                     return self._say(text, events, record_history=False)
-                self.history.pop()      # the draft is never sent, so it is not history
+                self.history.pop()
                 if not correction:
                     self._note_guard(blocked, "regenerated")
                     correction = factguard.correction(blocked)
@@ -118,9 +117,6 @@ class Receptionist:
             results = []
             for call in turn.tool_calls:
                 if self.handed_off:
-                    # The caller is already on their way to a person. Nothing else the
-                    # model asked for in this turn runs, but the history still needs a
-                    # result for every call.
                     result = {"error": SKIPPED_AFTER_HAND_OFF}
                     self._transcript.append({"speaker": "tool_call", "tool": call.name,
                                              "args": call.args, "skipped": True})
@@ -138,11 +134,9 @@ class Receptionist:
             self.history.append({"role": "user", "content": results})
 
             if self.handed_off:
-                # The hand-off line is fixed text, so the model gets no further say.
                 return self._say("I'm connecting you with someone on the team now. If we "
                                  f"get cut off, call {self.config.phone}.", events)
 
-        # The model kept calling tools without answering.
         return self._fail_safe("agent exceeded its step limit", events)
 
     def _say(self, text: str, events: tuple[ToolEvent, ...] | list[ToolEvent],

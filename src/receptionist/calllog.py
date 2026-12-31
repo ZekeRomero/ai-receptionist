@@ -73,7 +73,7 @@ class CallLog:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with open(self.path, "a", encoding="utf-8"):
-                pass                    # fail now, not after the call has happened
+                pass
         except OSError as exc:
             raise CallLogError(f"cannot write call log {self.path}: "
                                f"{exc.strerror or exc}") from None

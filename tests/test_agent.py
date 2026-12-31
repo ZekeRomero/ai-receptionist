@@ -69,9 +69,6 @@ def test_transfer_ends_the_ai_conversation(config, clock):
     assert first.handed_off is True and config.phone in first.text
     follow_up = agent.respond("hello?")
     assert follow_up.handed_off is True and config.phone in follow_up.text
-    # The transfer ends the turn: the model is not asked for a closing line, and it is
-    # not called again afterwards. (This used to expect 2 calls, which let the model
-    # keep acting after the hand-off.)
     assert len(backend.calls) == 1
 
 
